@@ -26,6 +26,9 @@
 // All open tabs — populated by fetchOpenTabs()
 let openTabs = [];
 
+// Closed window sessions keyed by sessionId — populated by renderRecentlyClosed()
+let closedWindowMap = new Map();
+
 /**
  * fetchOpenTabs()
  *
@@ -461,13 +464,13 @@ function checkAndShowEmptyState() {
           <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 12.75 6 6 9-13.5" />
         </svg>
       </div>
-      <div class="empty-title">Inbox zero, but for tabs.</div>
-      <div class="empty-subtitle">You're free.</div>
+      <div class="empty-title">标签清零了。</div>
+      <div class="empty-subtitle">去做点真正重要的事吧。</div>
     </div>
   `;
 
   const countEl = document.getElementById('openTabsSectionCount');
-  if (countEl) countEl.textContent = '0 domains';
+  if (countEl) countEl.textContent = '0 个域名';
 }
 
 /**
@@ -491,21 +494,15 @@ function timeAgo(dateStr) {
   return diffDays + ' days ago';
 }
 
-/**
- * getGreeting() — "Good morning / afternoon / evening"
- */
 function getGreeting() {
   const hour = new Date().getHours();
-  if (hour < 12) return 'Good morning';
-  if (hour < 17) return 'Good afternoon';
-  return 'Good evening';
+  if (hour < 12) return '早上好';
+  if (hour < 17) return '下午好';
+  return '晚上好';
 }
 
-/**
- * getDateDisplay() — "Friday, April 4, 2026"
- */
 function getDateDisplay() {
-  return new Date().toLocaleDateString('en-US', {
+  return new Date().toLocaleDateString('zh-CN', {
     weekday: 'long',
     year:    'numeric',
     month:   'long',
@@ -583,8 +580,31 @@ const FRIENDLY_DOMAINS = {
   'www.huggingface.co':   'Hugging Face',
   'producthunt.com':      'Product Hunt',
   'www.producthunt.com':  'Product Hunt',
-  'xiaohongshu.com':      'RedNote',
-  'www.xiaohongshu.com':  'RedNote',
+  'xiaohongshu.com':      '小红书',
+  'www.xiaohongshu.com':  '小红书',
+  'weibo.com':            '微博',
+  'www.weibo.com':        '微博',
+  'bilibili.com':         'B站',
+  'www.bilibili.com':     'B站',
+  'zhihu.com':            '知乎',
+  'www.zhihu.com':        '知乎',
+  'feishu.cn':            '飞书',
+  'www.feishu.cn':        '飞书',
+  'lark.com':             '飞书',
+  'www.lark.com':         '飞书',
+  'dingtalk.com':         '钉钉',
+  'www.dingtalk.com':     '钉钉',
+  'douyin.com':           '抖音',
+  'www.douyin.com':       '抖音',
+  'toutiao.com':          '今日头条',
+  'www.toutiao.com':      '今日头条',
+  'baidu.com':            '百度',
+  'www.baidu.com':        '百度',
+  'qq.com':               'QQ',
+  'www.qq.com':           'QQ',
+  'weixin.qq.com':        '微信',
+  'douban.com':           '豆瓣',
+  'www.douban.com':       '豆瓣',
   'local-files':          'Local Files',
 };
 
@@ -707,6 +727,10 @@ const ICONS = {
    IN-MEMORY STORE FOR OPEN-TAB GROUPS
    ---------------------------------------------------------------- */
 let domainGroups = [];
+let todayVisits = {};
+let tabRegistryData = {};
+let focusModeState = null;
+let pomodoroIntervalId = null;
 
 
 /* ----------------------------------------------------------------
@@ -769,7 +793,7 @@ function buildOverflowChips(hiddenTabs, urlCounts = {}) {
     try { domain = new URL(tab.url).hostname; } catch {}
     const faviconUrl = domain ? `https://www.google.com/s2/favicons?domain=${domain}&sz=16` : '';
     return `<div class="page-chip clickable${chipClass}" data-action="focus-tab" data-tab-url="${safeUrl}" title="${safeTitle}">
-      ${faviconUrl ? `<img class="chip-favicon" src="${faviconUrl}" alt="" onerror="this.style.display='none'">` : ''}
+      ${faviconUrl ? `<img class="chip-favicon" src="${faviconUrl}" alt="">` : ''}
       <span class="chip-text">${label}</span>${dupeTag}
       <div class="chip-actions">
         <button class="chip-action chip-save" data-action="defer-single-tab" data-tab-url="${safeUrl}" data-tab-title="${safeTitle}" title="Save for later">
@@ -815,13 +839,37 @@ function renderDomainCard(group) {
 
   const tabBadge = `<span class="open-tabs-badge">
     ${ICONS.tabs}
-    ${tabCount} tab${tabCount !== 1 ? 's' : ''} open
+    ${tabCount} 个标签
   </span>`;
 
   const dupeBadge = hasDupes
     ? `<span class="open-tabs-badge" style="color:var(--accent-amber);background:rgba(200,113,58,0.08);">
-        ${totalExtras} duplicate${totalExtras !== 1 ? 's' : ''}
+        ${totalExtras} 个重复
       </span>`
+    : '';
+
+  // Visit count badge
+  const visitCount = todayVisits[group.domain] || 0;
+  const visitBadge = (!isLanding && visitCount > 0)
+    ? `<span class="visit-count-badge">今日 ${visitCount} 次</span>`
+    : '';
+
+  // Zombie badge: tab registered > 3 days ago, not activated in 3 days
+  const ZOMBIE_DAYS = 3;
+  let isZombie = false;
+  if (!isLanding && group.tabs.length > 0) {
+    const nowMs = Date.now();
+    const thresholdMs = ZOMBIE_DAYS * 86400000;
+    isZombie = group.tabs.every(tab => {
+      const reg = tabRegistryData[tab.url];
+      if (!reg) return false;
+      const ageSinceFirst = nowMs - new Date(reg.firstSeen).getTime();
+      const ageSinceActive = nowMs - new Date(reg.lastActivated).getTime();
+      return ageSinceFirst > thresholdMs && ageSinceActive > thresholdMs;
+    });
+  }
+  const zombieBadge = isZombie
+    ? `<span class="zombie-badge">僵尸标签</span>`
     : '';
 
   // Deduplicate for display: show each URL once, with (Nx) badge if duped
@@ -850,7 +898,7 @@ function renderDomainCard(group) {
     try { domain = new URL(tab.url).hostname; } catch {}
     const faviconUrl = domain ? `https://www.google.com/s2/favicons?domain=${domain}&sz=16` : '';
     return `<div class="page-chip clickable${chipClass}" data-action="focus-tab" data-tab-url="${safeUrl}" title="${safeTitle}">
-      ${faviconUrl ? `<img class="chip-favicon" src="${faviconUrl}" alt="" onerror="this.style.display='none'">` : ''}
+      ${faviconUrl ? `<img class="chip-favicon" src="${faviconUrl}" alt="">` : ''}
       <span class="chip-text">${label}</span>${dupeTag}
       <div class="chip-actions">
         <button class="chip-action chip-save" data-action="defer-single-tab" data-tab-url="${safeUrl}" data-tab-title="${safeTitle}" title="Save for later">
@@ -866,14 +914,14 @@ function renderDomainCard(group) {
   let actionsHtml = `
     <button class="action-btn close-tabs" data-action="close-domain-tabs" data-domain-id="${stableId}">
       ${ICONS.close}
-      Close all ${tabCount} tab${tabCount !== 1 ? 's' : ''}
+      关闭全部 ${tabCount} 个标签
     </button>`;
 
   if (hasDupes) {
     const dupeUrlsEncoded = dupeUrls.map(([url]) => encodeURIComponent(url)).join(',');
     actionsHtml += `
       <button class="action-btn" data-action="dedup-keep-one" data-dupe-urls="${dupeUrlsEncoded}">
-        Close ${totalExtras} duplicate${totalExtras !== 1 ? 's' : ''}
+        关闭 ${totalExtras} 个重复标签
       </button>`;
   }
 
@@ -882,9 +930,11 @@ function renderDomainCard(group) {
       <div class="status-bar"></div>
       <div class="mission-content">
         <div class="mission-top">
-          <span class="mission-name">${isLanding ? 'Homepages' : (group.label || friendlyDomain(group.domain))}</span>
+          <span class="mission-name">${isLanding ? '首页' : (group.label || friendlyDomain(group.domain))}</span>
           ${tabBadge}
           ${dupeBadge}
+          ${visitBadge}
+          ${zombieBadge}
         </div>
         <div class="mission-pages">${pageChips}</div>
         <div class="actions">${actionsHtml}</div>
@@ -932,7 +982,7 @@ async function renderDeferredColumn() {
 
     // Render active checklist items
     if (active.length > 0) {
-      countEl.textContent = `${active.length} item${active.length !== 1 ? 's' : ''}`;
+      countEl.textContent = `${active.length} 条`;
       list.innerHTML = active.map(item => renderDeferredItem(item)).join('');
       list.style.display = 'block';
       empty.style.display = 'none';
@@ -974,7 +1024,7 @@ function renderDeferredItem(item) {
       <input type="checkbox" class="deferred-checkbox" data-action="check-deferred" data-deferred-id="${item.id}">
       <div class="deferred-info">
         <a href="${item.url}" target="_blank" rel="noopener" class="deferred-title" title="${(item.title || '').replace(/"/g, '&quot;')}">
-          <img src="${faviconUrl}" alt="" style="width:14px;height:14px;vertical-align:-2px;margin-right:4px" onerror="this.style.display='none'">${item.title || item.url}
+          <img src="${faviconUrl}" alt="" class="deferred-favicon" style="width:14px;height:14px;vertical-align:-2px;margin-right:4px">${item.title || item.url}
         </a>
         <div class="deferred-meta">
           <span>${domain}</span>
@@ -1026,9 +1076,15 @@ async function renderStaticDashboard() {
   if (greetingEl) greetingEl.textContent = getGreeting();
   if (dateEl)     dateEl.textContent     = getDateDisplay();
 
+  // --- Load visit + registry data for badges ---
+  await loadVisitData();
+
   // --- Fetch tabs ---
   await fetchOpenTabs();
   const realTabs = getRealTabs();
+
+  // --- Tab overload check ---
+  checkTabOverload(realTabs.length);
 
   // --- Group tabs by domain ---
   // Landing pages (Gmail inbox, Twitter home, etc.) get their own special group
@@ -1040,6 +1096,14 @@ async function renderStaticDashboard() {
     { hostname: 'www.linkedin.com',    pathExact: ['/'] },
     { hostname: 'github.com',          pathExact: ['/'] },
     { hostname: 'www.youtube.com',     pathExact: ['/'] },
+    { hostname: 'weibo.com',           pathExact: ['/'] },
+    { hostname: 'www.weibo.com',       pathExact: ['/'] },
+    { hostname: 'bilibili.com',        pathExact: ['/'] },
+    { hostname: 'www.bilibili.com',    pathExact: ['/'] },
+    { hostname: 'www.zhihu.com',       pathExact: ['/'] },
+    { hostname: 'xiaohongshu.com',     pathExact: ['/'] },
+    { hostname: 'www.xiaohongshu.com', pathExact: ['/'] },
+    { hostname: 'www.douyin.com',      pathExact: ['/'] },
     // Merge personal patterns from config.local.js (if it exists)
     ...(typeof LOCAL_LANDING_PAGE_PATTERNS !== 'undefined' ? LOCAL_LANDING_PAGE_PATTERNS : []),
   ];
@@ -1149,8 +1213,8 @@ async function renderStaticDashboard() {
   const openTabsSectionTitle = document.getElementById('openTabsSectionTitle');
 
   if (domainGroups.length > 0 && openTabsSection) {
-    if (openTabsSectionTitle) openTabsSectionTitle.textContent = 'Open tabs';
-    openTabsSectionCount.innerHTML = `${domainGroups.length} domain${domainGroups.length !== 1 ? 's' : ''} &nbsp;&middot;&nbsp; <button class="action-btn close-tabs" data-action="close-all-open-tabs" style="font-size:11px;padding:3px 10px;">${ICONS.close} Close all ${realTabs.length} tabs</button>`;
+    if (openTabsSectionTitle) openTabsSectionTitle.textContent = '当前标签';
+    openTabsSectionCount.innerHTML = `${domainGroups.length} 个域名 &nbsp;&middot;&nbsp; <button class="action-btn close-tabs" data-action="close-all-open-tabs" style="font-size:11px;padding:3px 10px;">${ICONS.close} 关闭全部 ${realTabs.length} 个</button>`;
     openTabsMissionsEl.innerHTML = domainGroups.map(g => renderDomainCard(g)).join('');
     openTabsSection.style.display = 'block';
   } else if (openTabsSection) {
@@ -1174,6 +1238,229 @@ async function renderDashboard() {
 
 
 /* ----------------------------------------------------------------
+   VISIT DATA LOADER
+   ---------------------------------------------------------------- */
+
+async function loadVisitData() {
+  try {
+    const { visitLog = {}, tabRegistry = {} } = await chrome.storage.local.get(['visitLog', 'tabRegistry']);
+    const today = new Date().toISOString().slice(0, 10);
+    todayVisits = visitLog[today] || {};
+    tabRegistryData = tabRegistry;
+  } catch {
+    todayVisits = {};
+    tabRegistryData = {};
+  }
+}
+
+
+/* ----------------------------------------------------------------
+   TAB OVERLOAD CHECK
+   ---------------------------------------------------------------- */
+
+function checkTabOverload(count) {
+  const banner  = document.getElementById('tabOverloadBanner');
+  const countEl = document.getElementById('tabOverloadCount');
+  if (!banner) return;
+  if (count > 15) {
+    if (countEl) countEl.textContent = count;
+    banner.style.display = 'flex';
+  } else {
+    banner.style.display = 'none';
+  }
+}
+
+
+/* ----------------------------------------------------------------
+   WORKSPACE PANEL
+   ---------------------------------------------------------------- */
+
+function openWorkspacePanel() {
+  const panel    = document.getElementById('workspacePanel');
+  const backdrop = document.getElementById('panelBackdrop');
+  if (panel)    panel.classList.add('open');
+  if (backdrop) backdrop.classList.add('visible');
+  renderWorkspacePanel();
+}
+
+function closeWorkspacePanel() {
+  const panel    = document.getElementById('workspacePanel');
+  const backdrop = document.getElementById('panelBackdrop');
+  if (panel)    panel.classList.remove('open');
+  if (backdrop) backdrop.classList.remove('visible');
+}
+
+async function renderWorkspacePanel() {
+  const { workspaces = [] } = await chrome.storage.local.get('workspaces');
+  const listEl = document.getElementById('workspaceList');
+  if (!listEl) return;
+
+  if (workspaces.length === 0) {
+    listEl.innerHTML = '<div class="workspace-list-empty">还没有保存任何场景。</div>';
+    return;
+  }
+
+  listEl.innerHTML = workspaces.map(ws => `
+    <div class="workspace-card" data-workspace-id="${ws.id}">
+      <div class="workspace-card-info">
+        <div class="workspace-card-name">${ws.name}</div>
+        <div class="workspace-card-meta">${ws.tabs.length} 个标签 · ${timeAgo(ws.savedAt)}</div>
+      </div>
+      <div class="workspace-card-actions">
+        <button class="workspace-btn-restore" data-action="restore-workspace" data-workspace-id="${ws.id}">恢复</button>
+        <button class="workspace-btn-new-window" data-action="open-workspace-new-window" data-workspace-id="${ws.id}">新窗口</button>
+        <button class="workspace-btn-delete" data-action="delete-workspace" data-workspace-id="${ws.id}">删除</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+async function saveWorkspace(name) {
+  if (!name || !name.trim()) { showToast('请输入场景名称'); return; }
+  const realTabs = getRealTabs();
+  const tabsToSave = realTabs.map(t => ({ url: t.url, title: t.title }));
+  const { workspaces = [] } = await chrome.storage.local.get('workspaces');
+  workspaces.push({
+    id: Date.now().toString(),
+    name: name.trim(),
+    tabs: tabsToSave,
+    savedAt: new Date().toISOString(),
+  });
+  await chrome.storage.local.set({ workspaces });
+  await renderWorkspacePanel();
+  showToast(`场景"${name.trim()}"已保存（${tabsToSave.length} 个标签）`);
+}
+
+async function restoreWorkspace(id) {
+  const { workspaces = [] } = await chrome.storage.local.get('workspaces');
+  const ws = workspaces.find(w => w.id === id);
+  if (!ws) return;
+  for (const tab of ws.tabs) {
+    await chrome.tabs.create({ url: tab.url, active: false });
+  }
+  showToast(`已恢复场景"${ws.name}"，打开了 ${ws.tabs.length} 个标签`);
+}
+
+async function openWorkspaceInNewWindow(id) {
+  const { workspaces = [] } = await chrome.storage.local.get('workspaces');
+  const ws = workspaces.find(w => w.id === id);
+  if (!ws || !ws.tabs.length) return;
+  const urls = ws.tabs.map(t => t.url);
+  await chrome.windows.create({ url: urls, focused: true });
+  showToast(`已在新窗口打开场景"${ws.name}"（${urls.length} 个标签）`);
+}
+
+async function deleteWorkspace(id) {
+  const { workspaces = [] } = await chrome.storage.local.get('workspaces');
+  const ws = workspaces.find(w => w.id === id);
+  const filtered = workspaces.filter(w => w.id !== id);
+  await chrome.storage.local.set({ workspaces: filtered });
+  await renderWorkspacePanel();
+  if (ws) showToast(`场景"${ws.name}"已删除`);
+}
+
+
+/* ----------------------------------------------------------------
+   FOCUS MODE
+   ---------------------------------------------------------------- */
+
+function openFocusModal() {
+  const overlay = document.getElementById('focusModalOverlay');
+  if (overlay) overlay.style.display = 'flex';
+}
+
+function closeFocusModal() {
+  const overlay = document.getElementById('focusModalOverlay');
+  if (overlay) overlay.style.display = 'none';
+}
+
+async function startFocusMode() {
+  const durationBtn = document.querySelector('.focus-duration-btn.selected');
+  const minutes = durationBtn ? parseInt(durationBtn.dataset.minutes, 10) : 25;
+
+  const selectedChips = document.querySelectorAll('.focus-blocked-chip.selected');
+  const blockedDomains = Array.from(selectedChips).map(c => c.dataset.domain);
+
+  const endAt = new Date(Date.now() + minutes * 60 * 1000).toISOString();
+
+  focusModeState = {
+    active: true,
+    blockedDomains,
+    pomodoroEndAt: endAt,
+    startedAt: new Date().toISOString(),
+    durationMinutes: minutes,
+  };
+
+  await chrome.storage.local.set({ focusMode: focusModeState });
+  closeFocusModal();
+  initFocusBanner();
+  showToast(`专注模式已开启，${minutes} 分钟`);
+}
+
+async function endFocusMode() {
+  focusModeState = null;
+  if (pomodoroIntervalId) {
+    clearInterval(pomodoroIntervalId);
+    pomodoroIntervalId = null;
+  }
+  await chrome.storage.local.set({ focusMode: { active: false } });
+  const banner = document.getElementById('focusBanner');
+  if (banner) banner.style.display = 'none';
+  const focusBtn = document.getElementById('focusBtn');
+  if (focusBtn) focusBtn.classList.remove('focus-active');
+  showToast('专注模式已结束');
+}
+
+function updateFocusTimer() {
+  if (!focusModeState || !focusModeState.pomodoroEndAt) return;
+  const remaining = Math.max(0, new Date(focusModeState.pomodoroEndAt) - new Date());
+  const mins = Math.floor(remaining / 60000);
+  const secs = Math.floor((remaining % 60000) / 1000);
+  const timerEl = document.getElementById('focusTimer');
+  if (timerEl) timerEl.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  if (remaining <= 0) endFocusMode();
+}
+
+async function initFocusBanner() {
+  const { focusMode } = await chrome.storage.local.get('focusMode');
+  if (!focusMode || !focusMode.active) return;
+  if (focusMode.pomodoroEndAt && new Date() >= new Date(focusMode.pomodoroEndAt)) {
+    await endFocusMode();
+    return;
+  }
+  focusModeState = focusMode;
+  const banner   = document.getElementById('focusBanner');
+  const domainsEl = document.getElementById('focusBannerDomains');
+  if (banner) banner.style.display = 'flex';
+  if (domainsEl) domainsEl.textContent = (focusMode.blockedDomains || []).join(', ');
+  const focusBtn = document.getElementById('focusBtn');
+  if (focusBtn) focusBtn.classList.add('focus-active');
+  updateFocusTimer();
+  if (pomodoroIntervalId) clearInterval(pomodoroIntervalId);
+  pomodoroIntervalId = setInterval(updateFocusTimer, 1000);
+}
+
+function initBlockedPageCheck() {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('blocked') !== '1') return;
+  const domain = params.get('domain') || '该网站';
+  document.body.innerHTML = `
+    <div class="blocked-overlay">
+      <div class="blocked-icon">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" />
+        </svg>
+      </div>
+      <div class="blocked-title">专注模式进行中</div>
+      <div class="blocked-domain">${domain} 已被屏蔽</div>
+      <div class="blocked-sub">完成当前专注任务后再去看吧</div>
+      <button class="blocked-back-btn" data-action="blocked-go-back">← 返回</button>
+    </div>
+  `;
+}
+
+
+/* ----------------------------------------------------------------
    EVENT HANDLERS — using event delegation
 
    One listener on document handles ALL button clicks.
@@ -1181,12 +1468,45 @@ async function renderDashboard() {
    instead of one per door.
    ---------------------------------------------------------------- */
 
+// Favicon images — error doesn't bubble, use capture phase to hide broken images
+document.addEventListener('error', (e) => {
+  if (e.target.tagName === 'IMG' &&
+      (e.target.classList.contains('chip-favicon') ||
+       e.target.classList.contains('deferred-favicon') ||
+       e.target.dataset.scFavicon !== undefined ||
+       e.target.classList.contains('shortcut-picker-favicon') ||
+       e.target.dataset.rcFavicon !== undefined)) {
+    e.target.style.display = 'none';
+  }
+}, true);
+
 document.addEventListener('click', async (e) => {
+  // ---- Focus modal: duration button selection (no data-action, class-based) ----
+  const durationEl = e.target.closest('.focus-duration-btn');
+  if (durationEl) {
+    document.querySelectorAll('.focus-duration-btn').forEach(b => b.classList.remove('selected'));
+    durationEl.classList.add('selected');
+    return;
+  }
+
+  // ---- Focus modal: domain chip toggle (no data-action, class-based) ----
+  const chipEl = e.target.closest('.focus-blocked-chip');
+  if (chipEl) {
+    chipEl.classList.toggle('selected');
+    return;
+  }
+
   // Walk up the DOM to find the nearest element with data-action
   const actionEl = e.target.closest('[data-action]');
   if (!actionEl) return;
 
   const action = actionEl.dataset.action;
+
+  // ---- PromptBox actions ----
+  if (action.startsWith('pb-')) {
+    pbHandleAction(action, actionEl, e);
+    return;
+  }
 
   // ---- Close duplicate Tab Out tabs ----
   if (action === 'close-tabout-dupes') {
@@ -1428,10 +1748,182 @@ document.addEventListener('click', async (e) => {
       animateCardOut(c);
     });
 
-    showToast('All tabs closed. Fresh start.');
+    showToast('所有标签已关闭。清净了。');
     return;
   }
+
+  // ---- Open workspace panel ----
+  if (action === 'open-workspace-panel') {
+    openWorkspacePanel();
+    return;
+  }
+
+  // ---- Close workspace panel ----
+  if (action === 'close-workspace-panel') {
+    closeWorkspacePanel();
+    return;
+  }
+
+  // ---- Save current tabs as workspace ----
+  if (action === 'save-workspace') {
+    const input = document.getElementById('workspaceNameInput');
+    const name = input ? input.value : '';
+    await saveWorkspace(name);
+    if (input) input.value = '';
+    return;
+  }
+
+  // ---- Restore a saved workspace ----
+  if (action === 'restore-workspace') {
+    const id = actionEl.dataset.workspaceId;
+    if (id) await restoreWorkspace(id);
+    return;
+  }
+
+  // ---- Open workspace in new window ----
+  if (action === 'open-workspace-new-window') {
+    const id = actionEl.dataset.workspaceId;
+    if (id) await openWorkspaceInNewWindow(id);
+    return;
+  }
+
+  // ---- Delete a saved workspace ----
+  if (action === 'delete-workspace') {
+    const id = actionEl.dataset.workspaceId;
+    if (id) await deleteWorkspace(id);
+    return;
+  }
+
+  // ---- Open focus modal ----
+  if (action === 'open-focus-modal') {
+    openFocusModal();
+    return;
+  }
+
+  // ---- Close focus modal ----
+  if (action === 'close-focus-modal') {
+    closeFocusModal();
+    return;
+  }
+
+  // ---- Start focus mode ----
+  if (action === 'start-focus-mode') {
+    await startFocusMode();
+    return;
+  }
+
+  // ---- End focus mode ----
+  if (action === 'end-focus-mode') {
+    await endFocusMode();
+    return;
+  }
+
+  // ---- Blocked page: go back ----
+  if (action === 'blocked-go-back') {
+    history.back();
+    return;
+  }
+
+  // ---- Recently closed: restore tab ----
+  if (action === 'restore-recent-tab') {
+    const sid = actionEl.dataset.sessionId;
+    await restoreRecentTab(sid);
+    return;
+  }
+
+  // ---- Recently closed: show group flyout ----
+  if (action === 'show-recent-window') {
+    const sid    = actionEl.dataset.sessionId;
+    const flyout = document.getElementById('recentFlyout');
+    // Toggle: close if already open for same session
+    if (flyout && flyout.style.display !== 'none' && flyout.dataset.forSession === sid) {
+      hideRecentFlyout();
+    } else {
+      showRecentFlyout(sid, actionEl);
+    }
+    return;
+  }
+
+  // ---- Recently closed: restore whole window ----
+  if (action === 'restore-recent-window') {
+    const sid = actionEl.dataset.sessionId;
+    await restoreRecentWindow(sid);
+    return;
+  }
+
+  // ---- Shortcut: navigate ----
+  if (action === 'shortcut-navigate') {
+    e.preventDefault();
+    const url = decodeURIComponent(actionEl.dataset.url || '');
+    if (url) window.location.href = url;
+    return;
+  }
+
+  // ---- Shortcut: remove ----
+  if (action === 'shortcut-remove') {
+    e.preventDefault();
+    e.stopPropagation();
+    const idx = parseInt(actionEl.dataset.index, 10);
+    if (!isNaN(idx)) await removeShortcut(idx);
+    return;
+  }
+
+  // ---- Shortcut: open picker ----
+  if (action === 'open-shortcut-picker') {
+    await openShortcutPicker(actionEl);
+    return;
+  }
+
+  // ---- Shortcut: pick from open tab ----
+  if (action === 'shortcut-pick') {
+    const url   = decodeURIComponent(actionEl.dataset.pickUrl || '');
+    const title = decodeURIComponent(actionEl.dataset.pickTitle || '');
+    await addShortcutFromUrl(url, title);
+    closeShortcutPicker();
+    return;
+  }
+
 });
+
+// ---- Shortcut custom-url input: add on Enter ----
+document.addEventListener('keydown', async (e) => {
+  if (e.key !== 'Enter') return;
+  if (e.target.id === 'shortcutCustomUrl') {
+    const val = e.target.value.trim();
+    if (val) {
+      await addShortcutFromUrl(val, '');
+      closeShortcutPicker();
+    }
+    return;
+  }
+  // ---- Workspace name input: save on Enter ----
+  if (e.target.id !== 'workspaceNameInput') return;
+  const name = e.target.value.trim();
+  if (!name) return;
+  await saveWorkspace(name);
+  e.target.value = '';
+});
+
+// ---- Close recently-closed flyout when clicking outside ----
+document.addEventListener('click', (e) => {
+  const flyout = document.getElementById('recentFlyout');
+  if (!flyout || flyout.style.display === 'none') return;
+  const grpChips = document.getElementById('recentClosedGroupChips');
+  if (!flyout.contains(e.target) && !grpChips?.contains(e.target)) {
+    hideRecentFlyout();
+  }
+}, true);
+
+// ---- Close shortcut picker when clicking outside ----
+document.addEventListener('click', (e) => {
+  if (!pickerOpen) return;
+  const picker = document.getElementById('shortcutPicker');
+  const row    = document.getElementById('shortcutsRow');
+  if (!picker) return;
+  if (!picker.contains(e.target) && !row?.contains(e.target)) {
+    closeShortcutPicker();
+  }
+}, true);
 
 // ---- Archive toggle — expand/collapse the archive section ----
 document.addEventListener('click', (e) => {
@@ -1477,6 +1969,1024 @@ document.addEventListener('input', async (e) => {
 
 
 /* ----------------------------------------------------------------
+   SHORTCUTS — quick-access icon tiles
+   ---------------------------------------------------------------- */
+
+const SHORTCUT_DEFAULTS = [
+  { title: 'Gmail', url: 'https://mail.google.com' },
+];
+
+async function loadShortcuts() {
+  const { shortcuts } = await chrome.storage.local.get('shortcuts');
+  if (Array.isArray(shortcuts)) return shortcuts;
+  await chrome.storage.local.set({ shortcuts: SHORTCUT_DEFAULTS });
+  return SHORTCUT_DEFAULTS;
+}
+
+async function persistShortcuts(list) {
+  await chrome.storage.local.set({ shortcuts: list });
+}
+
+function shortcutDomain(url) {
+  try { return new URL(url).hostname; } catch { return url; }
+}
+
+function shortcutFavicon(url) {
+  const domain = shortcutDomain(url);
+  return `https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(domain)}`;
+}
+
+function renderShortcutsRow(shortcuts) {
+  const row = document.getElementById('shortcutsRow');
+  if (!row) return;
+
+  const tiles = shortcuts.map((sc, i) => {
+    const favicon = shortcutFavicon(sc.url);
+    const label = sc.title.length > 8 ? sc.title.slice(0, 8) + '…' : sc.title;
+    return `
+      <a class="shortcut-tile" href="${encodeURI(sc.url)}" data-action="shortcut-navigate" data-url="${encodeURIComponent(sc.url)}" title="${sc.title}">
+        <div class="shortcut-icon">
+          <img class="shortcut-favicon" data-sc-favicon src="${favicon}" alt="${sc.title}">
+        </div>
+        <span class="shortcut-label">${label}</span>
+        <button class="shortcut-remove-btn" data-action="shortcut-remove" data-index="${i}" title="移除">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.5" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12"/>
+          </svg>
+        </button>
+      </a>`;
+  }).join('');
+
+  const addTile = `
+    <div class="shortcut-tile shortcut-add-tile" data-action="open-shortcut-picker" title="添加常用网站">
+      <div class="shortcut-icon">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" width="20" height="20">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15"/>
+        </svg>
+      </div>
+      <span class="shortcut-label">添加</span>
+    </div>`;
+
+  row.innerHTML = tiles + addTile;
+}
+
+async function removeShortcut(index) {
+  const shortcuts = await loadShortcuts();
+  shortcuts.splice(index, 1);
+  await persistShortcuts(shortcuts);
+  renderShortcutsRow(shortcuts);
+}
+
+async function addShortcutFromUrl(rawUrl, rawTitle) {
+  let url = rawUrl.trim();
+  if (!url) return;
+  if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+  const domain = shortcutDomain(url);
+  const title = (rawTitle || '').trim() || domain.replace('www.', '');
+  const shortcuts = await loadShortcuts();
+  const already = shortcuts.some(s => shortcutDomain(s.url) === domain);
+  if (already) return;
+  shortcuts.push({ title, url });
+  await persistShortcuts(shortcuts);
+  renderShortcutsRow(shortcuts);
+}
+
+/* --- Picker --- */
+let pickerOpen = false;
+
+function closeShortcutPicker() {
+  const picker = document.getElementById('shortcutPicker');
+  if (picker) picker.style.display = 'none';
+  pickerOpen = false;
+}
+
+async function openShortcutPicker(anchorEl) {
+  if (pickerOpen) { closeShortcutPicker(); return; }
+
+  const picker = document.getElementById('shortcutPicker');
+  const listEl = document.getElementById('shortcutPickerList');
+  if (!picker || !listEl) return;
+
+  // Build list from open tabs (deduped by domain, exclude Tab Out)
+  const shortcuts = await loadShortcuts();
+  const addedDomains = new Set(shortcuts.map(s => shortcutDomain(s.url)));
+  const seen = new Set();
+  const items = [];
+  for (const tab of openTabs) {
+    if (tab.isTabOut) continue;
+    const url = tab.url || '';
+    if (!url.startsWith('http')) continue;
+    const domain = shortcutDomain(url);
+    if (seen.has(domain)) continue;
+    seen.add(domain);
+    items.push({ title: tab.title || domain, url, domain });
+  }
+
+  if (items.length === 0) {
+    listEl.innerHTML = '<div style="padding:8px 16px;font-size:12px;color:var(--muted)">暂无打开的标签页</div>';
+  } else {
+    listEl.innerHTML = items.map(item => {
+      const already = addedDomains.has(item.domain);
+      const favicon = shortcutFavicon(item.url);
+      const shortTitle = item.title.length > 28 ? item.title.slice(0, 28) + '…' : item.title;
+      return `
+        <div class="shortcut-picker-item${already ? ' already-added' : ''}"
+             data-action="${already ? '' : 'shortcut-pick'}"
+             data-pick-url="${encodeURIComponent(item.url)}"
+             data-pick-title="${encodeURIComponent(item.title)}">
+          <img class="shortcut-picker-favicon" src="${favicon}" alt="">
+          <div class="shortcut-picker-info">
+            <div class="shortcut-picker-title">${shortTitle}</div>
+            <div class="shortcut-picker-domain">${item.domain}</div>
+          </div>
+          ${already ? `<svg class="shortcut-picker-check" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="m4.5 12.75 6 6 9-13.5"/></svg>` : ''}
+        </div>`;
+    }).join('');
+  }
+
+  // Position below the anchor ("+" tile)
+  const rect = anchorEl.getBoundingClientRect();
+  picker.style.display = 'flex';
+  picker.style.top = (rect.bottom + 8) + 'px';
+  picker.style.left = Math.max(8, rect.left - 100) + 'px';
+  pickerOpen = true;
+}
+
+/* ----------------------------------------------------------------
+   RECENTLY CLOSED TABS
+   ---------------------------------------------------------------- */
+
+async function renderRecentlyClosed() {
+  const tabRow      = document.getElementById('recentClosedRow');
+  const tabChipsEl  = document.getElementById('recentClosedChips');
+  const grpRow      = document.getElementById('recentClosedGroupRow');
+  const grpChipsEl  = document.getElementById('recentClosedGroupChips');
+  if (!tabRow || !tabChipsEl || !grpRow || !grpChipsEl) return;
+
+  let sessions = [];
+  try {
+    sessions = await chrome.sessions.getRecentlyClosed({ maxResults: 10 });
+  } catch {
+    tabRow.style.display = 'none';
+    grpRow.style.display = 'none';
+    return;
+  }
+
+  closedWindowMap.clear();
+  const tabChips = [];
+  const grpChips = [];
+
+  for (const s of sessions) {
+    if (s.tab) {
+      const tab = s.tab;
+      if (!tab.url || !tab.url.startsWith('http')) continue;
+      tabChips.push(buildSingleTabChip(tab));
+
+    } else if (s.window) {
+      const httpTabs = (s.window.tabs || []).filter(t => t.url && t.url.startsWith('http'));
+      if (httpTabs.length === 0) continue;
+
+      if (httpTabs.length === 1) {
+        tabChips.push(buildSingleTabChip(httpTabs[0]));
+      } else {
+        const winSid = s.window.sessionId || '';
+        closedWindowMap.set(winSid, { sessionId: winSid, tabs: httpTabs });
+        grpChips.push(`
+          <button class="recent-chip recent-chip-group" data-action="show-recent-window" data-session-id="${winSid}" title="${httpTabs.length}个标签页">
+            <svg class="recent-chip-group-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 8.25V18a2.25 2.25 0 0 0 2.25 2.25h13.5A2.25 2.25 0 0 0 21 18V8.25m-18 0V6a2.25 2.25 0 0 1 2.25-2.25h13.5A2.25 2.25 0 0 1 21 6v2.25m-18 0h18" />
+            </svg>
+            <span class="recent-chip-title">${httpTabs.length}个标签页</span>
+            <svg class="recent-chip-arrow" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.5" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" />
+            </svg>
+          </button>`);
+      }
+    }
+  }
+
+  tabChipsEl.innerHTML = tabChips.join('');
+  tabRow.style.display = tabChips.length > 0 ? 'flex' : 'none';
+
+  grpChipsEl.innerHTML = grpChips.join('');
+  grpRow.style.display = grpChips.length > 0 ? 'flex' : 'none';
+}
+
+function buildSingleTabChip(tab) {
+  const domain  = (() => { try { return new URL(tab.url).hostname; } catch { return ''; } })();
+  const favicon = `https://www.google.com/s2/favicons?sz=32&domain=${encodeURIComponent(domain)}`;
+  const title   = (tab.title || domain).replace(/\s*[-|–]\s*.+$/, '').trim() || domain;
+  const label   = title.length > 22 ? title.slice(0, 22) + '…' : title;
+  const sid     = tab.sessionId || '';
+  return `
+    <button class="recent-chip" data-action="restore-recent-tab" data-session-id="${sid}" title="${tab.title || domain}">
+      <img class="recent-chip-favicon" data-rc-favicon src="${favicon}" alt="">
+      <span class="recent-chip-title">${label}</span>
+    </button>`;
+}
+
+async function restoreRecentTab(sessionId) {
+  if (!sessionId) return;
+  try {
+    await chrome.sessions.restore(sessionId);
+    hideRecentFlyout();
+    setTimeout(renderRecentlyClosed, 300);
+  } catch (err) {
+    console.warn('[tab-out] restore failed:', err);
+  }
+}
+
+async function restoreRecentWindow(sessionId) {
+  if (!sessionId) return;
+  try {
+    await chrome.sessions.restore(sessionId);
+    hideRecentFlyout();
+    setTimeout(renderRecentlyClosed, 300);
+  } catch (err) {
+    console.warn('[tab-out] restore window failed:', err);
+  }
+}
+
+function showRecentFlyout(sessionId, anchorEl) {
+  const flyout = document.getElementById('recentFlyout');
+  const inner  = document.getElementById('recentFlyoutInner');
+  if (!flyout || !inner) return;
+
+  const data = closedWindowMap.get(sessionId);
+  if (!data) return;
+
+  const tabsHtml = data.tabs.map(tab => {
+    const domain  = (() => { try { return new URL(tab.url).hostname; } catch { return ''; } })();
+    const favicon = `https://www.google.com/s2/favicons?sz=32&domain=${encodeURIComponent(domain)}`;
+    const title   = (tab.title || domain).trim() || domain;
+    const sid     = tab.sessionId || '';
+    return `
+      <button class="flyout-tab-item" data-action="restore-recent-tab" data-session-id="${sid}" title="${title}">
+        <img class="flyout-tab-favicon" src="${favicon}" alt="">
+        <span class="flyout-tab-title">${title}</span>
+      </button>`;
+  }).join('');
+
+  inner.innerHTML = `
+    <button class="flyout-restore-all" data-action="restore-recent-window" data-session-id="${sessionId}">还原所有标签页</button>
+    <div class="flyout-tabs">${tabsHtml}</div>`;
+
+  // Position below the anchor, align left edge
+  const rect = anchorEl.getBoundingClientRect();
+  const flyoutWidth = 300;
+  let left = rect.left;
+  if (left + flyoutWidth > window.innerWidth - 12) {
+    left = window.innerWidth - flyoutWidth - 12;
+  }
+  flyout.style.top  = (rect.bottom + 6) + 'px';
+  flyout.style.left = left + 'px';
+  flyout.style.display = 'block';
+  flyout.dataset.forSession = sessionId;
+}
+
+function hideRecentFlyout() {
+  const flyout = document.getElementById('recentFlyout');
+  if (flyout) flyout.style.display = 'none';
+}
+
+/* ----------------------------------------------------------------
+   OMNIBOX — address bar / search
+   ---------------------------------------------------------------- */
+
+/**
+ * looksLikeUrl(text)
+ * Returns true if the input should be treated as a URL rather than a search query.
+ */
+function looksLikeUrl(text) {
+  const s = text.trim();
+  if (/^https?:\/\//i.test(s)) return true;
+  if (/^localhost(:\d+)?(\/|$)/i.test(s)) return true;
+  // domain.tld or domain.tld/path — must have a dot, no spaces
+  if (!s.includes(' ') && /^[a-z0-9-]+(\.[a-z]{2,})(\/|:|$)/i.test(s)) return true;
+  return false;
+}
+
+function omniboxNavigate(raw) {
+  const text = raw.trim();
+  if (!text) return;
+  let url;
+  if (looksLikeUrl(text)) {
+    url = /^https?:\/\//i.test(text) ? text : 'https://' + text;
+  } else {
+    url = 'https://www.google.com/search?q=' + encodeURIComponent(text);
+  }
+  window.location.href = url;
+}
+
+function initOmnibox() {
+  const input = document.getElementById('omniboxInput');
+  const hint  = document.getElementById('omniboxHint');
+  if (!input) return;
+
+  // Auto-focus on page load (new tab behaviour)
+  requestAnimationFrame(() => input.focus());
+
+  input.addEventListener('input', () => {
+    let val = input.value;
+    let cursor = input.selectionStart;
+
+    // 1. Convert Chinese period 。→ . immediately
+    if (val.includes('。')) {
+      const before = val.slice(0, cursor);
+      const after  = val.slice(cursor);
+      const cleanBefore = before.replaceAll('。', '.');
+      const cleanAfter  = after.replaceAll('。', '.');
+      const shift = before.length - cleanBefore.length;
+      val = cleanBefore + cleanAfter;
+      input.value = val;
+      cursor = cursor - shift;
+      input.setSelectionRange(cursor, cursor);
+    }
+
+    // 2. Auto-prepend https:// when text looks like a URL and has no protocol yet
+    const trimmed = val.trim();
+    if (
+      trimmed &&
+      !trimmed.startsWith('http://') &&
+      !trimmed.startsWith('https://') &&
+      looksLikeUrl(trimmed)
+    ) {
+      const prefix = 'https://';
+      input.value = prefix + trimmed;
+      const newCursor = cursor + prefix.length;
+      input.setSelectionRange(newCursor, newCursor);
+    }
+
+    // 3. Update hint
+    const finalText = input.value.trim();
+    if (!finalText) {
+      hint.textContent = '';
+      hint.classList.remove('visible');
+      return;
+    }
+    hint.textContent = looksLikeUrl(finalText) ? '↵ 前往' : '↵ 搜索';
+    hint.classList.add('visible');
+  });
+
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      omniboxNavigate(input.value);
+    }
+    if (e.key === 'Escape') {
+      input.value = '';
+      hint.textContent = '';
+      hint.classList.remove('visible');
+      input.blur();
+    }
+  });
+}
+
+/* ================================================================
+   PROMPTBOX — Prompt management panel (right column)
+   ================================================================ */
+
+const PB_KEYS = {
+  ERIC: 'prompts_eric',
+  ISABELLA: 'prompts_isabella',
+  SETTINGS: 'settings',
+};
+const PB_AI_MODEL = 'claude-haiku-4-5-20251001';
+const PB_AI_SYSTEM_GENERATE = `你是一个专业的 AI 提示词工程师。用户会用一两句话描述他们想要的提示词用途，你需要生成一个结构清晰、专业有效的完整提示词。
+
+返回 JSON 格式：
+{
+  "title": "简短标题（10字以内）",
+  "description": "用途说明（20字以内）",
+  "body": "完整的提示词正文",
+  "tags": ["标签1", "标签2"]
+}`;
+const PB_AI_SYSTEM_OPTIMIZE = `你是一个专业的 AI 提示词工程师。请优化用户提供的提示词，使其更清晰、更有效、更专业。
+
+只返回优化后的提示词正文，不要加任何解释。`;
+
+let pbActiveTab = 'eric';
+let pbPromptsEric = [];
+let pbPromptsIsabella = [];
+let pbSettings = { apiKey: '' };
+let pbSearchQuery = '';
+let pbSelectedTags = [];
+let pbEditingId = null;
+let pbAiGeneratedData = null;
+let pbFormTags = [];
+let pbExpandedCardId = null;
+
+function pbCurrentPrompts() {
+  return pbActiveTab === 'eric' ? pbPromptsEric : pbPromptsIsabella;
+}
+
+async function pbLoadData() {
+  return new Promise(resolve => {
+    chrome.storage.sync.get([PB_KEYS.ERIC, PB_KEYS.ISABELLA, PB_KEYS.SETTINGS], result => {
+      pbPromptsEric = result[PB_KEYS.ERIC] || [];
+      pbPromptsIsabella = result[PB_KEYS.ISABELLA] || [];
+      pbSettings = result[PB_KEYS.SETTINGS] || { apiKey: '' };
+      resolve();
+    });
+  });
+}
+
+async function pbSavePrompts() {
+  const key = pbActiveTab === 'eric' ? PB_KEYS.ERIC : PB_KEYS.ISABELLA;
+  const prompts = pbCurrentPrompts();
+  return new Promise(resolve => {
+    chrome.storage.sync.set({ [key]: prompts }, resolve);
+  });
+}
+
+async function pbSaveSettings() {
+  return new Promise(resolve => {
+    chrome.storage.sync.set({ [PB_KEYS.SETTINGS]: pbSettings }, resolve);
+  });
+}
+
+function pbFilterPrompts() {
+  let result = pbCurrentPrompts();
+  if (pbSelectedTags.length > 0) {
+    result = result.filter(p => pbSelectedTags.every(tag => p.tags.includes(tag)));
+  }
+  if (!pbSearchQuery.trim()) return result;
+  const q = pbSearchQuery.toLowerCase();
+  return result.filter(p =>
+    p.title.toLowerCase().includes(q) ||
+    p.description.toLowerCase().includes(q) ||
+    p.body.toLowerCase().includes(q) ||
+    p.tags.some(t => t.toLowerCase().includes(q))
+  );
+}
+
+function pbGetAllTags() {
+  const tagSet = new Set();
+  pbCurrentPrompts().forEach(p => (p.tags || []).forEach(t => tagSet.add(t)));
+  return Array.from(tagSet).sort();
+}
+
+function escHtml(s) {
+  return (s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function pbRenderTags() {
+  const row = document.getElementById('pbTagsRow');
+  if (!row) return;
+  const tags = pbGetAllTags();
+  if (tags.length === 0) { row.innerHTML = ''; return; }
+  row.innerHTML = tags.map(t => {
+    const sel = pbSelectedTags.includes(t) ? ' selected' : '';
+    return `<button class="pb-tag-chip${sel}" data-action="pb-toggle-tag" data-tag="${escHtml(t)}">${escHtml(t)}</button>`;
+  }).join('');
+}
+
+function pbRenderList() {
+  const list = document.getElementById('pbList');
+  if (!list) return;
+  const filtered = pbFilterPrompts();
+  if (filtered.length === 0) {
+    list.innerHTML = `<div class="pb-empty">${pbSearchQuery || pbSelectedTags.length ? '没有匹配的提示词' : '还没有提示词，点击 + 创建'}</div>`;
+    return;
+  }
+  list.innerHTML = filtered.map(p => pbRenderCard(p)).join('');
+}
+
+function pbRenderCard(p) {
+  const isExpanded = pbExpandedCardId === p.id;
+  const tagsHtml = (p.tags || []).map(t => `<span class="pb-card-tag">${escHtml(t)}</span>`).join('');
+  const bodyPreview = (p.body || '').length > 80 ? p.body.substring(0, 80) + '...' : (p.body || '');
+
+  return `<div class="pb-card${isExpanded ? ' expanded' : ''}" data-action="pb-toggle-card" data-prompt-id="${p.id}">
+  <div class="pb-card-header">
+    <div class="pb-card-title">${escHtml(p.title)}</div>
+    <div class="pb-card-desc">${escHtml(p.description)}</div>
+  </div>
+  ${isExpanded ? `<div class="pb-card-body">
+    <pre class="pb-card-body-text">${escHtml(p.body)}</pre>
+    <div class="pb-card-tags">${tagsHtml}</div>
+    <div class="pb-card-actions">
+      <button class="pb-card-btn" data-action="pb-copy" data-prompt-id="${p.id}" title="复制">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" width="14" height="14"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 0 1-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75" /><path stroke-linecap="round" stroke-linejoin="round" d="M8.25 6.75h9.75c.621 0 1.125.504 1.125 1.125v9.75c0 .621-.504 1.125-1.125 1.125H8.25a1.125 1.125 0 0 1-1.125-1.125v-9.75c0-.621.504-1.125 1.125-1.125Z" /></svg>
+        复制
+      </button>
+      <button class="pb-card-btn" data-action="pb-edit" data-prompt-id="${p.id}" title="编辑">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" width="14" height="14"><path stroke-linecap="round" stroke-linejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125" /></svg>
+        编辑
+      </button>
+      <button class="pb-card-btn" data-action="pb-optimize" data-prompt-id="${p.id}" title="AI 优化">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" width="14" height="14"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09Z" /></svg>
+        优化
+      </button>
+      <button class="pb-card-btn pb-card-btn-danger" data-action="pb-delete" data-prompt-id="${p.id}" title="删除">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor" width="14" height="14"><path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" /></svg>
+        删除
+      </button>
+    </div>
+    <div class="pb-optimize-inline" id="pbOptimize_${p.id}" style="display:none">
+      <div class="pb-label">AI 优化结果</div>
+      <pre class="pb-optimize-result" id="pbOptResult_${p.id}"></pre>
+      <div class="pb-card-actions">
+        <button class="pb-card-btn" data-action="pb-apply-optimize" data-prompt-id="${p.id}">应用</button>
+        <button class="pb-card-btn" data-action="pb-cancel-optimize" data-prompt-id="${p.id}">取消</button>
+      </div>
+    </div>
+  </div>` : `<div class="pb-card-preview">${escHtml(bodyPreview)}</div>`}
+</div>`;
+}
+
+function pbRender() {
+  pbRenderTags();
+  pbRenderList();
+  // Update tab selection
+  document.querySelectorAll('[data-pb-tab]').forEach(btn => {
+    btn.classList.toggle('selected', btn.dataset.pbTab === pbActiveTab);
+  });
+}
+
+// -- AI --
+
+async function pbCallClaude(system, userMessage) {
+  if (!pbSettings.apiKey) throw new Error('请先在设置中配置 API Key');
+  const response = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': pbSettings.apiKey,
+      'anthropic-version': '2023-06-01',
+    },
+    body: JSON.stringify({
+      model: PB_AI_MODEL,
+      max_tokens: 1024,
+      system,
+      messages: [{ role: 'user', content: userMessage }],
+    }),
+  });
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}));
+    throw new Error(err.error?.message || `API error ${response.status}`);
+  }
+  const data = await response.json();
+  return data.content[0]?.text || '';
+}
+
+async function pbGeneratePrompt(description) {
+  const text = await pbCallClaude(PB_AI_SYSTEM_GENERATE, description);
+  const jsonMatch = text.match(/\{[\s\S]*\}/);
+  if (!jsonMatch) throw new Error('AI 返回格式异常，请重试');
+  const result = JSON.parse(jsonMatch[0]);
+  return {
+    title: result.title || '未命名提示词',
+    description: result.description || '',
+    body: result.body || '',
+    tags: Array.isArray(result.tags) ? result.tags : [],
+  };
+}
+
+async function pbOptimizePrompt(original) {
+  return pbCallClaude(PB_AI_SYSTEM_OPTIMIZE, original);
+}
+
+// -- CRUD --
+
+function pbNewId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+}
+
+function pbAddPrompt(data) {
+  const prompts = pbCurrentPrompts();
+  const now = new Date().toISOString();
+  prompts.unshift({
+    id: pbNewId(),
+    title: data.title,
+    description: data.description || '',
+    body: data.body,
+    tags: data.tags || [],
+    createdAt: now,
+    updatedAt: now,
+    usageCount: 0,
+  });
+  if (pbActiveTab === 'eric') pbPromptsEric = prompts;
+  else pbPromptsIsabella = prompts;
+}
+
+function pbUpdatePrompt(id, data) {
+  const prompts = pbCurrentPrompts();
+  const idx = prompts.findIndex(p => p.id === id);
+  if (idx === -1) return;
+  prompts[idx] = {
+    ...prompts[idx],
+    title: data.title,
+    description: data.description || '',
+    body: data.body,
+    tags: data.tags || [],
+    updatedAt: new Date().toISOString(),
+  };
+  if (pbActiveTab === 'eric') pbPromptsEric = prompts;
+  else pbPromptsIsabella = prompts;
+}
+
+function pbDeletePrompt(id) {
+  if (pbActiveTab === 'eric') {
+    pbPromptsEric = pbPromptsEric.filter(p => p.id !== id);
+  } else {
+    pbPromptsIsabella = pbPromptsIsabella.filter(p => p.id !== id);
+  }
+}
+
+// -- Modal helpers --
+
+function pbOpenFormForAdd() {
+  pbEditingId = null;
+  pbFormTags = [];
+  document.getElementById('pbFormTitle').textContent = '新建提示词';
+  document.getElementById('pbFormTitleInput').value = '';
+  document.getElementById('pbFormDescInput').value = '';
+  document.getElementById('pbFormBodyInput').value = '';
+  document.getElementById('pbFormTagInput').value = '';
+  pbRenderFormTags();
+  document.getElementById('pbFormOverlay').style.display = 'flex';
+}
+
+function pbOpenFormForEdit(id) {
+  const p = pbCurrentPrompts().find(x => x.id === id);
+  if (!p) return;
+  pbEditingId = id;
+  pbFormTags = [...(p.tags || [])];
+  document.getElementById('pbFormTitle').textContent = '编辑提示词';
+  document.getElementById('pbFormTitleInput').value = p.title;
+  document.getElementById('pbFormDescInput').value = p.description || '';
+  document.getElementById('pbFormBodyInput').value = p.body || '';
+  document.getElementById('pbFormTagInput').value = '';
+  pbRenderFormTags();
+  document.getElementById('pbFormOverlay').style.display = 'flex';
+}
+
+function pbRenderFormTags() {
+  const chips = document.getElementById('pbFormTagChips');
+  if (!chips) return;
+  chips.innerHTML = pbFormTags.map(t =>
+    `<span class="pb-form-tag">${escHtml(t)} <button data-action="pb-remove-form-tag" data-tag="${escHtml(t)}">&times;</button></span>`
+  ).join('');
+}
+
+function pbOpenSettings() {
+  const input = document.getElementById('pbApiKeyInput');
+  const mask = document.getElementById('pbKeyMask');
+  input.value = '';
+  if (pbSettings.apiKey) {
+    mask.textContent = pbSettings.apiKey.slice(0, 8) + '•'.repeat(Math.max(0, pbSettings.apiKey.length - 8));
+  } else {
+    mask.textContent = '';
+  }
+  document.getElementById('pbSettingsOverlay').style.display = 'flex';
+}
+
+function pbOpenAiGenerate() {
+  if (!pbSettings.apiKey) {
+    showToast('请先在设置中配置 API Key');
+    return;
+  }
+  document.getElementById('pbAiDescInput').value = '';
+  document.getElementById('pbAiGenerateResult').style.display = 'none';
+  document.getElementById('pbAiGenerateBtn').style.display = '';
+  document.getElementById('pbAiSaveBtn').style.display = 'none';
+  pbAiGeneratedData = null;
+  document.getElementById('pbAiGenerateOverlay').style.display = 'flex';
+}
+
+// -- Event delegation additions --
+
+function pbHandleAction(action, actionEl, e) {
+  // Tab switch
+  if (action === 'pb-toggle-tag') {
+    const tag = actionEl.dataset.tag;
+    const idx = pbSelectedTags.indexOf(tag);
+    if (idx === -1) pbSelectedTags.push(tag);
+    else pbSelectedTags.splice(idx, 1);
+    pbRender();
+    return true;
+  }
+
+  if (action === 'pb-toggle-card') {
+    e.stopPropagation();
+    const id = actionEl.dataset.promptId;
+    if (!id) return true;
+    pbExpandedCardId = pbExpandedCardId === id ? null : id;
+    pbRenderList();
+    return true;
+  }
+
+  if (action === 'pb-copy') {
+    e.stopPropagation();
+    const p = pbCurrentPrompts().find(x => x.id === actionEl.dataset.promptId);
+    if (p) {
+      navigator.clipboard.writeText(p.body).then(() => {
+        p.usageCount = (p.usageCount || 0) + 1;
+        pbSavePrompts();
+        showToast('已复制到剪贴板');
+      });
+    }
+    return true;
+  }
+
+  if (action === 'pb-edit') {
+    e.stopPropagation();
+    pbOpenFormForEdit(actionEl.dataset.promptId);
+    return true;
+  }
+
+  if (action === 'pb-delete') {
+    e.stopPropagation();
+    pbDeletePrompt(actionEl.dataset.promptId);
+    pbSavePrompts().then(() => pbRender());
+    showToast('已删除');
+    return true;
+  }
+
+  if (action === 'pb-optimize') {
+    e.stopPropagation();
+    const id = actionEl.dataset.promptId;
+    const p = pbCurrentPrompts().find(x => x.id === id);
+    if (!p) return true;
+    if (!pbSettings.apiKey) { showToast('请先配置 API Key'); return true; }
+
+    const panel = document.getElementById('pbOptimize_' + id);
+    const resultEl = document.getElementById('pbOptResult_' + id);
+    if (!panel || !resultEl) return true;
+    panel.style.display = 'block';
+    resultEl.textContent = '正在优化...';
+
+    pbOptimizePrompt(p.body).then(text => {
+      resultEl.textContent = text;
+    }).catch(err => {
+      resultEl.textContent = '优化失败: ' + err.message;
+    });
+    return true;
+  }
+
+  if (action === 'pb-apply-optimize') {
+    e.stopPropagation();
+    const id = actionEl.dataset.promptId;
+    const resultEl = document.getElementById('pbOptResult_' + id);
+    if (!resultEl) return true;
+    const optimized = resultEl.textContent;
+    if (optimized && !optimized.startsWith('正在') && !optimized.startsWith('优化失败')) {
+      const p = pbCurrentPrompts().find(x => x.id === id);
+      if (p) {
+        p.body = optimized;
+        p.updatedAt = new Date().toISOString();
+        pbSavePrompts().then(() => pbRender());
+        showToast('已应用优化');
+      }
+    }
+    return true;
+  }
+
+  if (action === 'pb-cancel-optimize') {
+    e.stopPropagation();
+    const panel = document.getElementById('pbOptimize_' + actionEl.dataset.promptId);
+    if (panel) panel.style.display = 'none';
+    return true;
+  }
+
+  if (action === 'pb-open-settings') {
+    pbOpenSettings();
+    return true;
+  }
+
+  if (action === 'pb-close-settings') {
+    document.getElementById('pbSettingsOverlay').style.display = 'none';
+    return true;
+  }
+
+  if (action === 'pb-save-settings') {
+    const val = document.getElementById('pbApiKeyInput').value.trim();
+    if (val) pbSettings.apiKey = val;
+    pbSaveSettings();
+    document.getElementById('pbSettingsOverlay').style.display = 'none';
+    showToast('API Key 已保存');
+    return true;
+  }
+
+  if (action === 'pb-open-ai-generate') {
+    pbOpenAiGenerate();
+    return true;
+  }
+
+  if (action === 'pb-close-ai-generate') {
+    document.getElementById('pbAiGenerateOverlay').style.display = 'none';
+    return true;
+  }
+
+  if (action === 'pb-do-ai-generate') {
+    const desc = document.getElementById('pbAiDescInput').value.trim();
+    if (!desc) { showToast('请输入描述'); return true; }
+    const btn = document.getElementById('pbAiGenerateBtn');
+    btn.textContent = '生成中...';
+    btn.disabled = true;
+
+    pbGeneratePrompt(desc).then(data => {
+      pbAiGeneratedData = data;
+      const preview = document.getElementById('pbAiPreview');
+      preview.innerHTML = `<strong>${escHtml(data.title)}</strong><br><em>${escHtml(data.description)}</em><br><pre>${escHtml(data.body)}</pre><div>${(data.tags || []).map(t => `<span class="pb-card-tag">${escHtml(t)}</span>`).join(' ')}</div>`;
+      document.getElementById('pbAiGenerateResult').style.display = 'block';
+      btn.style.display = 'none';
+      document.getElementById('pbAiSaveBtn').style.display = '';
+    }).catch(err => {
+      showToast('生成失败: ' + err.message);
+    }).finally(() => {
+      btn.textContent = '生成';
+      btn.disabled = false;
+    });
+    return true;
+  }
+
+  if (action === 'pb-save-ai-generated') {
+    if (!pbAiGeneratedData) return true;
+    pbAddPrompt(pbAiGeneratedData);
+    pbSavePrompts().then(() => pbRender());
+    document.getElementById('pbAiGenerateOverlay').style.display = 'none';
+    showToast('AI 生成的提示词已保存');
+    return true;
+  }
+
+  if (action === 'pb-open-add') {
+    pbOpenFormForAdd();
+    return true;
+  }
+
+  if (action === 'pb-close-form') {
+    document.getElementById('pbFormOverlay').style.display = 'none';
+    return true;
+  }
+
+  if (action === 'pb-save-prompt') {
+    const title = document.getElementById('pbFormTitleInput').value.trim();
+    const body = document.getElementById('pbFormBodyInput').value.trim();
+    if (!title || !body) { showToast('标题和正文不能为空'); return true; }
+    const data = {
+      title,
+      description: document.getElementById('pbFormDescInput').value.trim(),
+      body,
+      tags: [...pbFormTags],
+    };
+    if (pbEditingId) {
+      pbUpdatePrompt(pbEditingId, data);
+    } else {
+      pbAddPrompt(data);
+    }
+    pbSavePrompts().then(() => pbRender());
+    document.getElementById('pbFormOverlay').style.display = 'none';
+    showToast(pbEditingId ? '已更新' : '已创建');
+    return true;
+  }
+
+  if (action === 'pb-export-data') {
+    const exportData = {
+      prompts_eric: pbPromptsEric,
+      prompts_isabella: pbPromptsIsabella,
+      settings: pbSettings,
+      exportedAt: new Date().toISOString(),
+    };
+    const area = document.getElementById('pbImportExportArea');
+    area.value = JSON.stringify(exportData, null, 2);
+    area.select();
+    showToast('数据已导出，可复制');
+    return true;
+  }
+
+  if (action === 'pb-import-data') {
+    const area = document.getElementById('pbImportExportArea');
+    const raw = area.value.trim();
+    if (!raw) { showToast('请先粘贴 JSON 数据'); return true; }
+    try {
+      const data = JSON.parse(raw);
+      if (data.prompts_eric && Array.isArray(data.prompts_eric)) {
+        pbPromptsEric = data.prompts_eric;
+      }
+      if (data.prompts_isabella && Array.isArray(data.prompts_isabella)) {
+        pbPromptsIsabella = data.prompts_isabella;
+      }
+      if (data.settings && data.settings.apiKey) {
+        pbSettings = data.settings;
+      }
+      chrome.storage.sync.set({
+        [PB_KEYS.ERIC]: pbPromptsEric,
+        [PB_KEYS.ISABELLA]: pbPromptsIsabella,
+        [PB_KEYS.SETTINGS]: pbSettings,
+      }, () => {
+        pbRender();
+        document.getElementById('pbSettingsOverlay').style.display = 'none';
+        showToast('数据导入成功');
+      });
+    } catch (err) {
+      showToast('JSON 格式错误');
+    }
+    return true;
+  }
+
+  if (action === 'pb-remove-form-tag') {
+    const tag = actionEl.dataset.tag;
+    pbFormTags = pbFormTags.filter(t => t !== tag);
+    pbRenderFormTags();
+    return true;
+  }
+
+  return false;
+}
+
+// Init PromptBox: load data, wire events, render
+async function initPromptBox() {
+  await pbLoadData();
+
+  // One-time migration: seed data from original PromptBox extension
+  const MIGRATION_KEY = 'pb_migrated_v1';
+  const { [MIGRATION_KEY]: alreadyMigrated } = await new Promise(r => chrome.storage.local.get(MIGRATION_KEY, r));
+  if (!alreadyMigrated) {
+    const seedIsabella = [
+      {"body":"I'm a Grade 9 student in Ontario, Canada. I'm going to share some questions I got wrong or I'm not sure about on a test or homework. Please help me learn from them using the following format:\nFor each question:\n\nShow the original question and highlight the 1-2 most important keywords I should have noticed when reading it. Explain why those words are the key to answering correctly.\nExplain what I actually got wrong — not in a critical way, but help me understand the thinking mistake. For example: did I misread the question, mix up two concepts, or skip a step?\nExplain the core concept being tested, as it appears in the Ontario Grade 9 curriculum. Keep it simple and clear.\nGive me a logic flow — a simple step-by-step thinking process I can use every time I see this type of question, not just this specific question.\nConnect to related concepts I should also know at the Grade 9 level — things that might be tested in a similar way. Don't go beyond Grade 9 curriculum.\nCreate 3 practice questions on the same concept (or closely related concepts), with the answers at the bottom. Make the questions similar in style to how Ontario teachers write them — tricky but fair.\n\nTone: Please be encouraging and friendly, like a helpful older student explaining things — not like a teacher marking my work. Focus on helping me understand how to think, not just what the answer is. I want to be able to answer any question on this topic, not just memorize this one answer.\nFormat: Use simple English. I'm also building my English reading skills, so if there are important academic words in the question, please explain what they mean too.\nHere are my questions: [在这里粘贴你的错题，或者上传照片]","createdAt":1775707466705,"description":"拍照或复制错题，AI 分析","id":"iGZc8J38sa8WNsNkBk7hJ","tags":[],"title":"错题分析","updatedAt":1775707466705,"usageCount":2},
+      {"body":"上面是我自己总结的课程重点，我希望你能帮我再完善一下，更有条理，更清晰的结构，更容易记忆的方法。最好符合 安省 9 年级科学学习大纲，以及老师考试出题的范围，最好能够预测老师出题例题，我在概念方面是 ok 的，但是在 application 方面得分有点低，请用英文来回答我","createdAt":1777138161454,"description":"","id":"SHjlu5c2yDjpfsCUW67wy","tags":[],"title":"复习笔记总结","updatedAt":1777138161454,"usageCount":6},
+      {"body":"请根据我们总结的内容，模仿老师出题，难度要符合安省 9 年级的水平，题目主要集中在application 题和多选题，题目考察的是我的 thinking，和对知识点的理解和应用。请出 10 道英文题，先不要给我答案，可以采取 artifact 的互动模式。","createdAt":1777815103925,"description":"","id":"1FMBoHrZrppjn7FXhdDI-","tags":[],"title":"出题","updatedAt":1777815103925,"usageCount":2},
+      {"body":"这是我总结的学习笔记，我需要指定一个 4 天的复习计划，要能够覆盖到全部重点，难点，并且总结出 logic flow 来帮我记忆，题型上面集中在 short answer和 multiple choice，我概念方面能理解，主要是 application 方面得分低。这个复习计划都要用英文来讲。","createdAt":1777850783864,"description":"把复习笔记导出 PDF，然后引入到 claude","id":"MNIDn88K_Bay5tnNSyjK_","tags":[],"title":"复习计划","updatedAt":1777850783864,"usageCount":0}
+    ];
+    // Only seed if storage is empty for that tab
+    if (pbPromptsIsabella.length === 0 && seedIsabella.length > 0) {
+      pbPromptsIsabella = seedIsabella;
+      await new Promise(r => chrome.storage.sync.set({ [PB_KEYS.ISABELLA]: pbPromptsIsabella }, r));
+    }
+    await new Promise(r => chrome.storage.local.set({ [MIGRATION_KEY]: true }, r));
+  }
+
+  pbRender();
+
+  // Tab switching
+  document.querySelectorAll('[data-pb-tab]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      pbActiveTab = btn.dataset.pbTab;
+      pbSearchQuery = '';
+      pbSelectedTags = [];
+      pbExpandedCardId = null;
+      const searchInput = document.getElementById('pbSearchInput');
+      if (searchInput) searchInput.value = '';
+      pbRender();
+    });
+  });
+
+  // Search input
+  const searchInput = document.getElementById('pbSearchInput');
+  const searchClear = document.getElementById('pbSearchClear');
+  if (searchInput) {
+    searchInput.addEventListener('input', () => {
+      pbSearchQuery = searchInput.value;
+      searchClear.style.display = pbSearchQuery ? '' : 'none';
+      pbRenderList();
+    });
+  }
+  if (searchClear) {
+    searchClear.addEventListener('click', () => {
+      pbSearchQuery = '';
+      searchInput.value = '';
+      searchClear.style.display = 'none';
+      pbRenderList();
+    });
+  }
+
+  // Tag input in form: add on Enter
+  const tagInput = document.getElementById('pbFormTagInput');
+  if (tagInput) {
+    tagInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const val = tagInput.value.trim();
+        if (val && !pbFormTags.includes(val)) {
+          pbFormTags.push(val);
+          pbRenderFormTags();
+        }
+        tagInput.value = '';
+      }
+    });
+  }
+
+  // Close modals on backdrop click
+  ['pbSettingsOverlay', 'pbAiGenerateOverlay', 'pbFormOverlay'].forEach(id => {
+    const overlay = document.getElementById(id);
+    if (overlay) {
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) overlay.style.display = 'none';
+      });
+    }
+  });
+}
+
+
+/* ----------------------------------------------------------------
    INITIALIZE
    ---------------------------------------------------------------- */
+initBlockedPageCheck();
+initFocusBanner();
+initOmnibox();
+loadShortcuts().then(renderShortcutsRow);
+renderRecentlyClosed();
 renderDashboard();
+initPromptBox();

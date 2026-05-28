@@ -21,12 +21,143 @@
        ================================================================ -->
   <header>
     <div class="header-left">
-      <!-- "Good afternoon" — written by getGreeting() in app.js -->
       <h1 id="greeting"></h1>
-      <!-- "Friday, April 4, 2026" — written by getDateDisplay() in app.js -->
       <div class="date" id="dateDisplay"></div>
     </div>
+    <div class="header-right">
+      <button class="header-action-btn" id="workspaceBtn" data-action="open-workspace-panel">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6A2.25 2.25 0 0 1 6 3.75h2.25A2.25 2.25 0 0 1 10.5 6v2.25a2.25 2.25 0 0 1-2.25 2.25H6a2.25 2.25 0 0 1-2.25-2.25V6ZM3.75 15.75A2.25 2.25 0 0 1 6 13.5h2.25a2.25 2.25 0 0 1 2.25 2.25V18a2.25 2.25 0 0 1-2.25 2.25H6A2.25 2.25 0 0 1 3.75 18v-2.25ZM13.5 6a2.25 2.25 0 0 1 2.25-2.25H18A2.25 2.25 0 0 1 20.25 6v2.25A2.25 2.25 0 0 1 18 10.5h-2.25a2.25 2.25 0 0 1-2.25-2.25V6ZM13.5 15.75a2.25 2.25 0 0 1 2.25-2.25H18a2.25 2.25 0 0 1 2.25 2.25V18A2.25 2.25 0 0 1 18 20.25h-2.25A2.25 2.25 0 0 1 13.5 18v-2.25Z" />
+        </svg>
+        场景
+      </button>
+      <button class="header-action-btn" id="focusBtn" data-action="open-focus-modal">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" />
+        </svg>
+        专注
+      </button>
+    </div>
   </header>
+
+  <!-- ================================================================
+       FOCUS MODE BANNER — shown while a focus session is active
+       ================================================================ -->
+  <div class="focus-banner" id="focusBanner" style="display:none">
+    <div class="focus-banner-left">
+      <div class="focus-banner-icon">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" />
+        </svg>
+      </div>
+      <div class="focus-banner-text">
+        专注模式开启中 · <span id="focusBannerDomains"></span>
+      </div>
+    </div>
+    <div class="focus-banner-actions">
+      <div class="focus-timer" id="focusTimer">25:00</div>
+      <button class="focus-end-btn" data-action="end-focus-mode">结束专注</button>
+    </div>
+  </div>
+
+  <!-- ================================================================
+       TOP COLUMNS — left: search/shortcuts/recent; right: PromptBox
+       ================================================================ -->
+  <div class="top-columns">
+
+  <!-- LEFT COLUMN -->
+  <div class="top-col-left">
+
+  <!-- OMNIBOX -->
+  <div class="omnibox-wrap">
+    <div class="omnibox-icon">
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor">
+        <path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z" />
+      </svg>
+    </div>
+    <input
+      type="text"
+      id="omniboxInput"
+      class="omnibox-input"
+      placeholder="搜索或输入网址..."
+      autocomplete="off"
+      spellcheck="false"
+    >
+    <div class="omnibox-hint" id="omniboxHint"></div>
+  </div>
+
+  <!-- SHORTCUTS ROW -->
+  <div class="shortcuts-row" id="shortcutsRow"></div>
+
+  <!-- RECENTLY CLOSED GROUPS -->
+  <div class="recent-closed-row" id="recentClosedGroupRow" style="display:none">
+    <span class="recent-closed-label">
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M3 8.25V18a2.25 2.25 0 0 0 2.25 2.25h13.5A2.25 2.25 0 0 0 21 18V8.25m-18 0V6a2.25 2.25 0 0 1 2.25-2.25h13.5A2.25 2.25 0 0 1 21 6v2.25m-18 0h18" />
+      </svg>
+      最近关闭的标签组
+    </span>
+    <div class="recent-closed-chips" id="recentClosedGroupChips"></div>
+  </div>
+
+  <!-- RECENTLY CLOSED TABS -->
+  <div class="recent-closed-row" id="recentClosedRow" style="display:none">
+    <span class="recent-closed-label">
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+      </svg>
+      最近关闭
+    </span>
+    <div class="recent-closed-chips" id="recentClosedChips"></div>
+  </div>
+
+  </div><!-- end .top-col-left -->
+
+  <!-- RIGHT COLUMN: PromptBox -->
+  <div class="top-col-right" id="promptBoxPanel">
+    <div class="pb-header">
+      <div class="pb-tabs">
+        <button class="pb-tab selected" data-pb-tab="eric">Eric</button>
+        <button class="pb-tab" data-pb-tab="isabella">Isabella</button>
+      </div>
+      <div class="pb-actions">
+        <button class="pb-icon-btn" data-action="pb-open-settings" title="设置">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 0 1 1.37.49l1.296 2.247a1.125 1.125 0 0 1-.26 1.431l-1.003.827c-.293.241-.438.613-.431.992a7.723 7.723 0 0 1 0 .255c-.007.378.138.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 0 1-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 0 1-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.941-1.11.941h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 0 1-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 0 1-1.369-.49l-1.297-2.247a1.125 1.125 0 0 1 .26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 0 1 0-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 0 1-.26-1.43l1.297-2.247a1.125 1.125 0 0 1 1.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28Z" /><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" /></svg>
+        </button>
+        <button class="pb-icon-btn" data-action="pb-open-ai-generate" title="AI 生成">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.8" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904 9 18.75l-.813-2.846a4.5 4.5 0 0 0-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 0 0 3.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 0 0 3.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 0 0-3.09 3.09ZM18.259 8.715 18 9.75l-.259-1.035a3.375 3.375 0 0 0-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 0 0 2.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 0 0 2.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 0 0-2.456 2.456ZM16.894 20.567 16.5 21.75l-.394-1.183a2.25 2.25 0 0 0-1.423-1.423L13.5 18.75l1.183-.394a2.25 2.25 0 0 0 1.423-1.423l.394-1.183.394 1.183a2.25 2.25 0 0 0 1.423 1.423l1.183.394-1.183.394a2.25 2.25 0 0 0-1.423 1.423Z" /></svg>
+        </button>
+        <button class="pb-icon-btn" data-action="pb-open-add" title="新建提示词">
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
+        </button>
+      </div>
+    </div>
+    <div class="pb-search">
+      <input type="text" id="pbSearchInput" class="pb-search-input" placeholder="搜索提示词..." autocomplete="off" spellcheck="false">
+      <button class="pb-search-clear" id="pbSearchClear" style="display:none">&times;</button>
+    </div>
+    <div class="pb-tags" id="pbTagsRow"></div>
+    <div class="pb-list" id="pbList"></div>
+  </div><!-- end .top-col-right -->
+
+  </div><!-- end .top-columns -->
+
+  <!-- ================================================================
+       TAB OVERLOAD BANNER — shown when open tabs exceed threshold
+       ================================================================ -->
+  <div class="tab-overload-banner" id="tabOverloadBanner" style="display:none">
+    <div class="tab-overload-left">
+      <div class="tab-overload-icon">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z" />
+        </svg>
+      </div>
+      <div class="tab-overload-text">
+        你现在有 <strong id="tabOverloadCount"></strong> 个标签页打开。先关掉一些？
+      </div>
+    </div>
+    <button class="tab-cleanup-btn" data-action="close-all-open-tabs">关闭全部</button>
+  </div>
 
   <!-- ================================================================
        TAB OUT DUPES BANNER — appears when you have extra Tab Out tabs open
@@ -67,7 +198,7 @@
     <!-- RIGHT COLUMN: Saved for Later checklist -->
     <div class="deferred-column" id="deferredColumn" style="display:none">
       <div class="section-header">
-        <h2>Saved for later</h2>
+        <h2>稍后阅读</h2>
         <div class="section-line"></div>
         <div class="section-count" id="deferredCount"></div>
       </div>
@@ -88,7 +219,7 @@
           <span class="archive-count" id="archiveCount"></span>
         </button>
         <div class="archive-body" id="archiveBody" style="display:none">
-          <input type="text" class="archive-search" id="archiveSearch" placeholder="Search archived tabs...">
+          <input type="text" class="archive-search" id="archiveSearch" placeholder="搜索归档标签...">
           <div class="archive-list" id="archiveList"></div>
         </div>
       </div>
@@ -125,9 +256,167 @@
   <span id="toastText"></span>
 </div>
 
+<!-- ================================================================
+     SHORTCUT PICKER — floating panel to add new shortcuts
+     ================================================================ -->
+<div class="shortcut-picker" id="shortcutPicker" style="display:none">
+  <div class="shortcut-picker-header">从当前标签页选择</div>
+  <div class="shortcut-picker-list" id="shortcutPickerList"></div>
+  <div class="shortcut-picker-divider"></div>
+  <div class="shortcut-picker-custom">
+    <input type="text" id="shortcutCustomUrl" class="shortcut-custom-input" placeholder="或输入网址，按 Enter 添加" autocomplete="off" spellcheck="false">
+  </div>
+</div>
+
+<!-- ================================================================
+     PANEL BACKDROP — dims the page when workspace panel is open
+     ================================================================ -->
+<div class="panel-backdrop" id="panelBackdrop" data-action="close-workspace-panel"></div>
+
+<!-- ================================================================
+     WORKSPACE PANEL — right-side drawer for scene management
+     ================================================================ -->
+<div class="workspace-panel" id="workspacePanel">
+  <div class="workspace-panel-header">
+    <span class="workspace-panel-title">场景快照</span>
+    <button class="workspace-close-btn" data-action="close-workspace-panel">
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" />
+      </svg>
+    </button>
+  </div>
+  <div class="workspace-panel-body">
+    <div class="workspace-save-form">
+      <label class="workspace-save-label">保存当前标签页为场景</label>
+      <div class="workspace-save-row">
+        <input type="text" class="workspace-name-input" id="workspaceNameInput" placeholder="场景名称（如：工作模式）" maxlength="40">
+        <button class="workspace-save-btn" data-action="save-workspace">保存</button>
+      </div>
+    </div>
+    <span class="workspace-list-label">已保存的场景</span>
+    <div id="workspaceList">
+      <div class="workspace-list-empty">还没有保存任何场景。</div>
+    </div>
+  </div>
+</div>
+
+<!-- ================================================================
+     FOCUS SETUP MODAL — configure and start a focus session
+     ================================================================ -->
+<div class="focus-modal-overlay" id="focusModalOverlay" style="display:none">
+  <div class="focus-modal">
+    <div class="focus-modal-title">开始专注</div>
+    <div class="focus-modal-sub">专注期间，以下网站将被拦截，避免分心。</div>
+
+    <label class="focus-modal-label">专注时长</label>
+    <div class="focus-duration-row" id="focusDurationRow">
+      <button class="focus-duration-btn selected" data-minutes="25">25 分钟</button>
+      <button class="focus-duration-btn" data-minutes="45">45 分钟</button>
+      <button class="focus-duration-btn" data-minutes="60">60 分钟</button>
+      <button class="focus-duration-btn" data-minutes="90">90 分钟</button>
+    </div>
+
+    <label class="focus-modal-label">屏蔽的网站</label>
+    <div class="focus-blocked-list" id="focusBlockedList">
+      <button class="focus-blocked-chip selected" data-domain="youtube.com">YouTube</button>
+      <button class="focus-blocked-chip selected" data-domain="x.com">X / Twitter</button>
+      <button class="focus-blocked-chip selected" data-domain="reddit.com">Reddit</button>
+      <button class="focus-blocked-chip selected" data-domain="bilibili.com">B站</button>
+      <button class="focus-blocked-chip selected" data-domain="weibo.com">微博</button>
+      <button class="focus-blocked-chip" data-domain="xiaohongshu.com">小红书</button>
+      <button class="focus-blocked-chip" data-domain="douyin.com">抖音</button>
+      <button class="focus-blocked-chip" data-domain="tiktok.com">TikTok</button>
+      <button class="focus-blocked-chip" data-domain="instagram.com">Instagram</button>
+    </div>
+
+    <div class="focus-modal-actions">
+      <button class="focus-cancel-btn" data-action="close-focus-modal">取消</button>
+      <button class="focus-start-btn" data-action="start-focus-mode">开始专注</button>
+    </div>
+  </div>
+</div>
+
+<!-- ================================================================
+     BLOCKED OVERLAY — shown when a blocked domain is intercepted
+     Injected dynamically by app.js initBlockedPageCheck()
+     ================================================================ -->
+
+<!-- ================================================================
+     RECENTLY CLOSED FLYOUT — appears when hovering a multi-tab group chip
+     ================================================================ -->
+<div class="recent-flyout" id="recentFlyout" style="display:none">
+  <div class="recent-flyout-inner" id="recentFlyoutInner"></div>
+</div>
+
+<!-- ================================================================
+     PROMPTBOX MODALS — settings, AI generate, prompt form
+     ================================================================ -->
+
+<!-- Settings Modal -->
+<div class="pb-modal-overlay" id="pbSettingsOverlay" style="display:none">
+  <div class="pb-modal pb-modal-sm">
+    <div class="pb-modal-title">API 设置</div>
+    <label class="pb-label">Anthropic API Key</label>
+    <input type="password" id="pbApiKeyInput" class="pb-input" placeholder="sk-ant-...">
+    <div class="pb-key-mask" id="pbKeyMask"></div>
+    <div style="margin-top:12px; border-top:1px solid var(--warm-gray); padding-top:12px">
+      <div class="pb-label">数据导入/导出</div>
+      <div style="display:flex; gap:8px; margin-bottom:8px">
+        <button class="pb-btn-secondary" data-action="pb-export-data" style="flex:1; font-size:12px">导出全部数据</button>
+        <button class="pb-btn-secondary" data-action="pb-import-data" style="flex:1; font-size:12px">导入数据</button>
+      </div>
+      <textarea id="pbImportExportArea" class="pb-textarea" rows="3" placeholder="导出时数据会显示在这里；导入时请粘贴 JSON 数据到这里" style="font-size:11px"></textarea>
+    </div>
+    <div class="pb-modal-actions">
+      <button class="pb-btn-secondary" data-action="pb-close-settings">取消</button>
+      <button class="pb-btn-primary" data-action="pb-save-settings">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- AI Generate Modal -->
+<div class="pb-modal-overlay" id="pbAiGenerateOverlay" style="display:none">
+  <div class="pb-modal">
+    <div class="pb-modal-title">AI 生成提示词</div>
+    <label class="pb-label">描述你需要的提示词</label>
+    <textarea id="pbAiDescInput" class="pb-textarea" rows="3" placeholder="例如：帮我写一个用于代码审查的提示词..."></textarea>
+    <div id="pbAiGenerateResult" style="display:none">
+      <div class="pb-label">生成结果</div>
+      <div class="pb-ai-preview" id="pbAiPreview"></div>
+    </div>
+    <div class="pb-modal-actions">
+      <button class="pb-btn-secondary" data-action="pb-close-ai-generate">取消</button>
+      <button class="pb-btn-primary" data-action="pb-do-ai-generate" id="pbAiGenerateBtn">生成</button>
+      <button class="pb-btn-primary" data-action="pb-save-ai-generated" id="pbAiSaveBtn" style="display:none">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- Prompt Form Modal -->
+<div class="pb-modal-overlay" id="pbFormOverlay" style="display:none">
+  <div class="pb-modal">
+    <div class="pb-modal-title" id="pbFormTitle">新建提示词</div>
+    <label class="pb-label">标题 *</label>
+    <input type="text" id="pbFormTitleInput" class="pb-input" placeholder="提示词标题">
+    <label class="pb-label">描述</label>
+    <input type="text" id="pbFormDescInput" class="pb-input" placeholder="简短描述（可选）">
+    <label class="pb-label">正文 *</label>
+    <textarea id="pbFormBodyInput" class="pb-textarea" rows="5" placeholder="提示词正文"></textarea>
+    <label class="pb-label">标签</label>
+    <div class="pb-tag-input-wrap">
+      <div class="pb-tag-chips" id="pbFormTagChips"></div>
+      <input type="text" id="pbFormTagInput" class="pb-tag-input" placeholder="输入标签后按 Enter">
+    </div>
+    <div class="pb-modal-actions">
+      <button class="pb-btn-secondary" data-action="pb-close-form">取消</button>
+      <button class="pb-btn-primary" data-action="pb-save-prompt">保存</button>
+    </div>
+  </div>
+</div>
+
 <!-- Personal config (gitignored) — defines LOCAL_LANDING_PAGE_PATTERNS etc. -->
 <!-- If the file doesn't exist, that's fine — app.js uses sensible defaults. -->
-<script src="config.local.js" onerror="/* no personal config, that's fine */"></script>
+<script src="config.local.js"></script>
 
 <!-- Main dashboard logic — loads last so the DOM is ready -->
 <script src="app.js"></script>

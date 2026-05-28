@@ -1,31 +1,10 @@
-/**
- * background.js — Service Worker for Badge Updates
- *
- * Chrome's "always-on" background script for Tab Out.
- * Its only job: keep the toolbar badge showing the current open tab count.
- *
- * Since we no longer have a server, we query chrome.tabs directly.
- * The badge counts real web tabs (skipping chrome:// and extension pages).
- *
- * Color coding gives a quick at-a-glance health signal:
- *   Green  (#3d7a4a) → 1–10 tabs  (focused, manageable)
- *   Amber  (#b8892e) → 11–20 tabs (getting busy)
- *   Red    (#b35a5a) → 21+ tabs   (time to cull!)
- */
+'use strict';
 
 // ─── Badge updater ────────────────────────────────────────────────────────────
 
-/**
- * updateBadge()
- *
- * Counts open real-web tabs and updates the extension's toolbar badge.
- * "Real" tabs = not chrome://, not extension pages, not about:blank.
- */
 async function updateBadge() {
   try {
     const tabs = await chrome.tabs.query({});
-
-    // Only count actual web pages — skip browser internals and extension pages
     const count = tabs.filter(t => {
       const url = t.url || '';
       return (
@@ -37,57 +16,143 @@ async function updateBadge() {
       );
     }).length;
 
-    // Don't show "0" — an empty badge is cleaner
     await chrome.action.setBadgeText({ text: count > 0 ? String(count) : '' });
-
     if (count === 0) return;
 
-    // Pick badge color based on workload level
     let color;
-    if (count <= 10) {
-      color = '#3d7a4a'; // Green — you're in control
-    } else if (count <= 20) {
-      color = '#b8892e'; // Amber — things are piling up
-    } else {
-      color = '#b35a5a'; // Red — time to focus and close some tabs
-    }
+    if (count <= 10)      color = '#3d7a4a';
+    else if (count <= 20) color = '#b8892e';
+    else                  color = '#b35a5a';
 
     await chrome.action.setBadgeBackgroundColor({ color });
-
   } catch {
-    // If something goes wrong, clear the badge rather than show stale data
     chrome.action.setBadgeText({ text: '' });
   }
 }
 
+// ─── Visit tracking ───────────────────────────────────────────────────────────
+
+async function recordVisit(tabId) {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (!tab || !tab.url) return;
+    const url = tab.url;
+    if (url.startsWith('chrome') || url.startsWith('about:') || url.startsWith('chrome-extension://')) return;
+
+    let hostname;
+    try { hostname = new URL(url).hostname; } catch { return; }
+    if (!hostname) return;
+
+    const today = new Date().toISOString().slice(0, 10);
+    const { visitLog = {} } = await chrome.storage.local.get('visitLog');
+    if (!visitLog[today]) visitLog[today] = {};
+    visitLog[today][hostname] = (visitLog[today][hostname] || 0) + 1;
+
+    // Keep only the last 14 days
+    const days = Object.keys(visitLog).sort();
+    if (days.length > 14) {
+      for (const d of days.slice(0, days.length - 14)) delete visitLog[d];
+    }
+
+    await chrome.storage.local.set({ visitLog });
+  } catch {}
+}
+
+// ─── Tab registry (for zombie detection) ─────────────────────────────────────
+
+async function registerTabUrl(url) {
+  if (!url) return;
+  if (url.startsWith('chrome') || url.startsWith('about:') || url.startsWith('chrome-extension://')) return;
+
+  try {
+    const { tabRegistry = {} } = await chrome.storage.local.get('tabRegistry');
+    if (!tabRegistry[url]) {
+      const now = new Date().toISOString();
+      tabRegistry[url] = { firstSeen: now, lastActivated: now };
+    }
+
+    // Cap at 1000 entries — evict the oldest first-seen
+    const keys = Object.keys(tabRegistry);
+    if (keys.length > 1000) {
+      const sorted = keys.sort((a, b) => tabRegistry[a].firstSeen.localeCompare(tabRegistry[b].firstSeen));
+      for (const k of sorted.slice(0, keys.length - 1000)) delete tabRegistry[k];
+    }
+
+    await chrome.storage.local.set({ tabRegistry });
+  } catch {}
+}
+
+async function touchTabLastActivated(tabId) {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (!tab || !tab.url) return;
+    const { tabRegistry = {} } = await chrome.storage.local.get('tabRegistry');
+    if (tabRegistry[tab.url]) {
+      tabRegistry[tab.url].lastActivated = new Date().toISOString();
+      await chrome.storage.local.set({ tabRegistry });
+    }
+  } catch {}
+}
+
+// ─── Focus mode blocking ──────────────────────────────────────────────────────
+
+async function checkFocusBlock(tabId, url) {
+  try {
+    const { focusMode } = await chrome.storage.local.get('focusMode');
+    if (!focusMode || !focusMode.active) return;
+
+    // Check if Pomodoro session has expired
+    if (focusMode.pomodoroEndAt) {
+      const endAt = new Date(focusMode.pomodoroEndAt);
+      if (new Date() >= endAt) {
+        // Session over — deactivate focus mode
+        await chrome.storage.local.set({ focusMode: { ...focusMode, active: false, pomodoroEndAt: null } });
+        return;
+      }
+    }
+
+    let hostname;
+    try { hostname = new URL(url).hostname; } catch { return; }
+
+    const blockedDomains = focusMode.blockedDomains || [];
+    const isBlocked = blockedDomains.some(d => hostname === d || hostname.endsWith('.' + d));
+    if (!isBlocked) return;
+
+    // Skip if already on the redirect page (avoid redirect loop)
+    if (url.includes('chrome-extension://') && url.includes('blocked=1')) return;
+
+    const extensionId = chrome.runtime.id;
+    const redirectUrl = `chrome-extension://${extensionId}/index.html?blocked=1&domain=${encodeURIComponent(hostname)}`;
+    await chrome.tabs.update(tabId, { url: redirectUrl });
+  } catch {}
+}
+
 // ─── Event listeners ──────────────────────────────────────────────────────────
 
-// Update badge when the extension is first installed
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener(() => updateBadge());
+chrome.runtime.onStartup.addListener(() => updateBadge());
+
+chrome.tabs.onCreated.addListener((tab) => {
+  if (tab.url) registerTabUrl(tab.url);
   updateBadge();
 });
 
-// Update badge when Chrome starts up
-chrome.runtime.onStartup.addListener(() => {
+chrome.tabs.onRemoved.addListener(() => updateBadge());
+
+chrome.tabs.onActivated.addListener(async ({ tabId }) => {
   updateBadge();
+  await recordVisit(tabId);
+  await touchTabLastActivated(tabId);
 });
 
-// Update badge whenever a tab is opened
-chrome.tabs.onCreated.addListener(() => {
-  updateBadge();
-});
-
-// Update badge whenever a tab is closed
-chrome.tabs.onRemoved.addListener(() => {
-  updateBadge();
-});
-
-// Update badge when a tab's URL changes (e.g. navigating to/from chrome://)
-chrome.tabs.onUpdated.addListener(() => {
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if (changeInfo.status === 'complete' && tab.url) {
+    registerTabUrl(tab.url);
+    await checkFocusBlock(tabId, tab.url);
+  }
   updateBadge();
 });
 
 // ─── Initial run ─────────────────────────────────────────────────────────────
 
-// Run once immediately when the service worker first loads
 updateBadge();
