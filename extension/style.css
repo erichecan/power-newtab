@@ -949,6 +949,21 @@ header {
   background: rgba(154, 145, 138, 0.1);
 }
 
+.chip-star:hover {
+  color: var(--accent-amber, #c8713a);
+  background: rgba(200, 113, 58, 0.08);
+}
+
+.chip-star--added {
+  opacity: 1 !important;
+  color: var(--accent-amber, #c8713a) !important;
+}
+
+.chip-star--added svg {
+  fill: var(--accent-amber, #c8713a);
+  stroke: var(--accent-amber, #c8713a);
+}
+
 .chip-save:hover {
   color: var(--accent-sage);
   background: rgba(90, 122, 98, 0.08);
